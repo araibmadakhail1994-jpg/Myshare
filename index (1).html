@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>فائل ٹرانسفر</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f8;--card:#fff;--ink:#102a43;--mute:#52667a;--go:#1459d9}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1a27;--card:#172637;--ink:#e8f0f8;--mute:#9fb3c8;--go:#4d8dff}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.9 "Noto Nastaliq Urdu",system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:16px}
+section{background:var(--card);border-radius:14px;padding:16px;margin-bottom:16px}
+h1{font-size:1.5rem;margin:8px 0}h2{font-size:1.15rem;margin:0 0 8px}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:10px;margin-top:8px;border-radius:10px;border:1px solid var(--mute);background:transparent;color:inherit}
+button{background:var(--go);border:0;color:#fff;cursor:pointer}
+#code,#key{font:700 2.2rem/1.5 system-ui;letter-spacing:.2em;text-align:center;direction:ltr}
+progress{width:100%}a{display:block;color:var(--go);overflow-wrap:anywhere}
+#status{color:var(--mute);text-align:center}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>فائل بھیجیں، کوڈ سے وصول کریں</h1>
+<section>
+<h2>بھیجیں</h2>
+<input type="file" id="files" multiple>
+<button id="send">کوڈ بنائیں</button>
+<div id="code"></div>
+<button id="allow" hidden>ڈیوائس جڑ گئی ہے، فائلیں بھیجیں</button>
+</section>
+<section>
+<h2>وصول کریں</h2>
+<input id="key" inputmode="numeric" maxlength="6" placeholder="000000">
+<button id="get">فائلیں وصول کریں</button>
+<div id="list"></div>
+</section>
+<progress id="bar" max="1" value="0" hidden></progress>
+<p id="status" role="status"></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), say=t=>$('status').textContent=t;
+const PREFIX='myshare-v1-', CHUNK=65536, WINDOW=64;
+let peer, conn, acked=0, wake;
+function reset(){ if(peer) peer.destroy(); conn=null; $('allow').hidden=true; $('bar').hidden=true; $('code').textContent=''; }
+function progress(v){ $('bar').hidden=false; $('bar').value=v; }
+function fail(e){ say((e.type==='peer-unavailable'?'یہ کوڈ نہیں ملا۔ کوڈ دوبارہ چیک کریں۔':'کنکشن نہیں بنا۔ انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔') + ' [' + e.type + ']'); }
+
+$('send').onclick=()=>{
+  const files=[...$('files').files];
+  if(!files.length) return say('پہلے فائل چنیں۔');
+  reset();
+  const code=String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000);
+  peer=new Peer(PREFIX+code);
+  say('کوڈ بن رہا ہے…');
+  peer.on('open',()=>{ $('code').textContent=code; say('دوسری ڈیوائس پر یہ کوڈ ڈالیں۔ یہ صفحہ کھلا رکھیں۔'); });
+  peer.on('error',fail);
+  peer.on('connection',c=>{
+    if(conn) return c.close();
+    conn=c;
+    c.on('open',()=>{ $('allow').hidden=false; say('اجازت دینے کے لیے بٹن دبائیں۔'); });
+    c.on('data',d=>{ if(d.ack){ acked=d.ack; if(wake) wake(); } });
+    c.on('close',()=>{ conn=null; $('allow').hidden=true; if(wake) wake(); });
+    $('allow').onclick=()=>upload(c,files);
+  });
+};
+
+async function upload(c,files){
+  $('allow').hidden=true;
+  const total=files.reduce((s,f)=>s+f.size,0)||1;
+  let sent=0, n=0; acked=0;
+  say('بھیجا جا رہا ہے…');
+  for(const f of files){
+    c.send({name:f.name,size:f.size,type:f.type});
+    for(let at=0;at<f.size;at+=CHUNK){
+      const buf=await f.slice(at,at+CHUNK).arrayBuffer();
+      if(!c.open) return say('کنکشن ٹوٹ گیا۔ دوبارہ کوڈ بنائیں۔');
+      c.send({chunk:buf}); n++; sent+=buf.byteLength; progress(sent/total);
+      while(c.open && n-acked>=WINDOW) await new Promise(r=>wake=r);
+    }
+    c.send({end:true});
+  }
+  c.send({done:true});
+  say('تمام ڈیٹا روانہ ہو گیا۔ وصول ہونے تک صفحہ کھلا رکھیں۔');
+}
+
+$('get').onclick=()=>{
+  const code=$('key').value.trim();
+  if(!/^\d{6}$/.test(code)) return say('6 ہندسوں کا کوڈ ڈالیں۔');
+  reset(); $('list').textContent='';
+  peer=new Peer(); say('جڑ رہا ہے…');
+  peer.on('error',fail);
+  peer.on('open',()=>{
+    const c=peer.connect(PREFIX+code,{reliable:true});
+    let meta, parts=[], got=0, n=0, finished=false;
+    c.on('open',()=>say('جڑ گیا۔ بھیجنے والے کی اجازت کا انتظار ہے۔'));
+    c.on('data',d=>{
+      if(d.name!==undefined){ meta=d; parts=[]; got=0; say('وصول ہو رہا ہے: '+d.name); }
+      else if(d.chunk){ parts.push(d.chunk); got+=d.chunk.byteLength; progress(got/(meta.size||1)); c.send({ack:++n}); }
+      else if(d.end){
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob(parts,{type:meta.type}));
+        a.download=meta.name; a.textContent='محفوظ کریں: '+meta.name;
+        $('list').append(a); parts=[];
+      }
+      else if(d.done){ finished=true; say('سب فائلیں آ گئیں۔ محفوظ کرنے کے لیے نام دبائیں۔'); }
+    });
+    c.on('close',()=>{ if(!finished) say('کنکشن ٹوٹ گیا۔ دوبارہ کوشش کریں۔'); });
+  });
+};
+</script>
+</body>
+</html>
