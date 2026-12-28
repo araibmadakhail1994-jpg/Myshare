@@ -27,7 +27,6 @@ progress{width:100%}a{display:block;color:var(--go);overflow-wrap:anywhere}
 <input type="file" id="files" multiple>
 <button id="send">کوڈ بنائیں</button>
 <div id="code"></div>
-<button id="allow" hidden>ڈیوائس جڑ گئی ہے، فائلیں بھیجیں</button>
 </section>
 <section>
 <h2>وصول کریں</h2>
@@ -43,7 +42,7 @@ progress{width:100%}a{display:block;color:var(--go);overflow-wrap:anywhere}
 const $=id=>document.getElementById(id), say=t=>$('status').textContent=t;
 const PREFIX='myshare-v1-', CHUNK=65536, WINDOW=64;
 let peer, conn, acked=0, wake;
-function reset(){ if(peer) peer.destroy(); conn=null; $('allow').hidden=true; $('bar').hidden=true; $('code').textContent=''; }
+function reset(){ if(peer) peer.destroy(); conn=null; $('bar').hidden=true; $('code').textContent=''; }
 function progress(v){ $('bar').hidden=false; $('bar').value=v; }
 function fail(e){ say((e.type==='peer-unavailable'?'یہ کوڈ نہیں ملا۔ کوڈ دوبارہ چیک کریں۔':'کنکشن نہیں بنا۔ انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔') + ' [' + e.type + ']'); }
 
@@ -59,15 +58,13 @@ $('send').onclick=()=>{
   peer.on('connection',c=>{
     if(conn) return c.close();
     conn=c;
-    c.on('open',()=>{ $('allow').hidden=false; say('اجازت دینے کے لیے بٹن دبائیں۔'); });
+    c.on('open',()=>upload(c,files));
     c.on('data',d=>{ if(d.ack){ acked=d.ack; if(wake) wake(); } });
-    c.on('close',()=>{ conn=null; $('allow').hidden=true; if(wake) wake(); });
-    $('allow').onclick=()=>upload(c,files);
+    c.on('close',()=>{ if(wake) wake(); });
   });
 };
 
 async function upload(c,files){
-  $('allow').hidden=true;
   const total=files.reduce((s,f)=>s+f.size,0)||1;
   let sent=0, n=0; acked=0;
   say('بھیجا جا رہا ہے…');
@@ -94,7 +91,7 @@ $('get').onclick=()=>{
   peer.on('open',()=>{
     const c=peer.connect(PREFIX+code,{reliable:true});
     let meta, parts=[], got=0, n=0, finished=false;
-    c.on('open',()=>say('جڑ گیا۔ بھیجنے والے کی اجازت کا انتظار ہے۔'));
+    c.on('open',()=>say('جڑ گیا۔ فائل آ رہی ہے۔'));
     c.on('data',d=>{
       if(d.name!==undefined){ meta=d; parts=[]; got=0; say('وصول ہو رہا ہے: '+d.name); }
       else if(d.chunk){ parts.push(d.chunk); got+=d.chunk.byteLength; progress(got/(meta.size||1)); c.send({ack:++n}); }
